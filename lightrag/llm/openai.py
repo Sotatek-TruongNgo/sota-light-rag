@@ -45,6 +45,7 @@ try:
     # Check if required Langfuse environment variables are set
     langfuse_public_key = os.environ.get("LANGFUSE_PUBLIC_KEY")
     langfuse_secret_key = os.environ.get("LANGFUSE_SECRET_KEY")
+    langfuse_host = os.environ.get("LANGFUSE_HOST", "https://cloud.langfuse.com")
 
     # Only enable Langfuse if both keys are configured
     if langfuse_public_key and langfuse_secret_key:
@@ -52,16 +53,26 @@ try:
 
         LANGFUSE_ENABLED = True
         logger.info("Langfuse observability enabled for OpenAI client")
+        logger.info(
+            f"Langfuse Configuration: host={langfuse_host}, "
+            f"public_key={langfuse_public_key[:8]}..., "
+            f"secret_key={langfuse_secret_key[:8]}..."
+        )
     else:
         from openai import AsyncOpenAI
 
-        logger.debug(
-            "Langfuse environment variables not configured, using standard OpenAI client"
+        logger.warning(
+            "Langfuse DISABLED: missing environment variables. "
+            f"LANGFUSE_PUBLIC_KEY={'set' if langfuse_public_key else 'NOT SET'}, "
+            f"LANGFUSE_SECRET_KEY={'set' if langfuse_secret_key else 'NOT SET'}"
         )
 except ImportError:
     from openai import AsyncOpenAI
 
-    logger.debug("Langfuse not available, using standard OpenAI client")
+    logger.warning(
+        "Langfuse DISABLED: 'langfuse' package not installed. "
+        "Install with: pip install langfuse"
+    )
 
 # use the .env that is inside the current folder
 # allows to use different .env file for each lightrag instance
@@ -190,7 +201,12 @@ def create_openai_async_client(
         if timeout is not None:
             merged_configs["timeout"] = timeout
 
-        return AsyncOpenAI(**merged_configs)
+        client = AsyncOpenAI(**merged_configs)
+        if LANGFUSE_ENABLED:
+            logger.info(
+                f"OpenAI client created with Langfuse tracing (base_url={merged_configs.get('base_url')})"
+            )
+        return client
 
 
 @retry(
