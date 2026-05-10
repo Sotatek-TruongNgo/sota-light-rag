@@ -2,6 +2,8 @@
 This module contains all query-related routes for the LightRAG API.
 """
 
+import asyncio
+import contextlib
 import json
 from typing import Any, Dict, List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException
@@ -665,12 +667,11 @@ def create_query_routes(rag, api_key: Optional[str] = None, top_k: int = 60):
             param = request.to_query_params(stream_mode)
 
             from fastapi.responses import StreamingResponse
-            import asyncio
 
             async def stream_generator():
-                # Bounded in-memory channel for status frames so we can interleave
-                # them with the (synchronous-from-the-caller-PoV) aquery_llm call.
-                status_queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=16)
+                # Bounded channel for phase events so the pipeline doesn't block
+                # status emission. Small bound — we emit ~3 phases today, room for more.
+                status_queue: asyncio.Queue[str] = asyncio.Queue(maxsize=16)
 
                 async def progress_cb(phase: str) -> None:
                     await status_queue.put(phase)
@@ -683,82 +684,87 @@ def create_query_routes(rag, api_key: Optional[str] = None, top_k: int = 60):
                     )
                 )
 
-                # Drain status frames until the rag_task completes.
-                while not rag_task.done():
-                    get_status = asyncio.create_task(status_queue.get())
-                    done, _pending = await asyncio.wait(
-                        {get_status, rag_task},
-                        return_when=asyncio.FIRST_COMPLETED,
-                    )
-                    if get_status in done:
-                        phase = get_status.result()
-                        yield f"{json.dumps({'status': phase})}\n"
-                    else:
-                        # rag_task finished first — cancel the pending status fetch.
-                        get_status.cancel()
-                        try:
-                            await get_status
-                        except (asyncio.CancelledError, Exception):
-                            pass
-
-                # Drain any status frames queued between the last wait and rag_task
-                # completion.
-                while not status_queue.empty():
-                    phase = status_queue.get_nowait()
-                    if phase is not None:
-                        yield f"{json.dumps({'status': phase})}\n"
-
-                # Propagate pipeline errors as NDJSON error frames.
                 try:
-                    result = rag_task.result()
-                except Exception as e:
-                    logger.error(f"aquery_llm failed: {e}", exc_info=True)
-                    yield f"{json.dumps({'error': str(e)})}\n"
-                    return
+                    # Drain status frames until the rag_task completes.
+                    while not rag_task.done():
+                        get_status = asyncio.create_task(status_queue.get())
+                        done, _pending = await asyncio.wait(
+                            {get_status, rag_task},
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+                        if get_status in done:
+                            phase = get_status.result()
+                            yield f"{json.dumps({'status': phase})}\n"
+                        else:
+                            # rag_task finished first — cancel the pending status fetch.
+                            get_status.cancel()
+                            try:
+                                await get_status
+                            except asyncio.CancelledError:
+                                pass
 
-                references = result.get("data", {}).get("references", [])
-                llm_response = result.get("llm_response", {})
+                    # Drain any status frames queued between the last wait and rag_task
+                    # completion.
+                    while not status_queue.empty():
+                        phase = status_queue.get_nowait()
+                        yield f"{json.dumps({'status': phase})}\n"
 
-                # Enrich references with chunk content if requested
-                if request.include_references and request.include_chunk_content:
-                    data = result.get("data", {})
-                    chunks = data.get("chunks", [])
-                    ref_id_to_content: dict[str, list[str]] = {}
-                    for chunk in chunks:
-                        ref_id = chunk.get("reference_id", "")
-                        content = chunk.get("content", "")
-                        if ref_id and content:
-                            ref_id_to_content.setdefault(ref_id, []).append(content)
+                    # Propagate pipeline errors as NDJSON error frames.
+                    try:
+                        result = rag_task.result()
+                    except Exception as e:
+                        logger.error(f"aquery_llm failed: {e}", exc_info=True)
+                        yield f"{json.dumps({'error': str(e)})}\n"
+                        return
 
-                    enriched_references = []
-                    for ref in references:
-                        ref_copy = ref.copy()
-                        ref_id = ref.get("reference_id", "")
-                        if ref_id in ref_id_to_content:
-                            ref_copy["content"] = ref_id_to_content[ref_id]
-                        enriched_references.append(ref_copy)
-                    references = enriched_references
+                    references = result.get("data", {}).get("references", [])
+                    llm_response = result.get("llm_response", {})
 
-                if llm_response.get("is_streaming"):
-                    if request.include_references:
-                        yield f"{json.dumps({'references': references})}\n"
-                    response_stream = llm_response.get("response_iterator")
-                    if response_stream:
-                        try:
-                            async for chunk in response_stream:
-                                if chunk:
-                                    yield f"{json.dumps({'response': chunk})}\n"
-                        except Exception as e:
-                            logger.error(f"Streaming error: {e}")
-                            yield f"{json.dumps({'error': str(e)})}\n"
-                else:
-                    response_content = llm_response.get("content", "")
-                    if not response_content:
-                        response_content = "No relevant context found for the query."
-                    complete_response: dict = {"response": response_content}
-                    if request.include_references:
-                        complete_response["references"] = references
-                    yield f"{json.dumps(complete_response)}\n"
+                    # Enrich references with chunk content if requested
+                    if request.include_references and request.include_chunk_content:
+                        data = result.get("data", {})
+                        chunks = data.get("chunks", [])
+                        ref_id_to_content: dict[str, list[str]] = {}
+                        for chunk in chunks:
+                            ref_id = chunk.get("reference_id", "")
+                            content = chunk.get("content", "")
+                            if ref_id and content:
+                                ref_id_to_content.setdefault(ref_id, []).append(content)
+
+                        enriched_references = []
+                        for ref in references:
+                            ref_copy = ref.copy()
+                            ref_id = ref.get("reference_id", "")
+                            if ref_id in ref_id_to_content:
+                                ref_copy["content"] = ref_id_to_content[ref_id]
+                            enriched_references.append(ref_copy)
+                        references = enriched_references
+
+                    if llm_response.get("is_streaming"):
+                        if request.include_references:
+                            yield f"{json.dumps({'references': references})}\n"
+                        response_stream = llm_response.get("response_iterator")
+                        if response_stream:
+                            try:
+                                async for chunk in response_stream:
+                                    if chunk:
+                                        yield f"{json.dumps({'response': chunk})}\n"
+                            except Exception as e:
+                                logger.error(f"Streaming error: {e}")
+                                yield f"{json.dumps({'error': str(e)})}\n"
+                    else:
+                        response_content = llm_response.get("content", "")
+                        if not response_content:
+                            response_content = "No relevant context found for the query."
+                        complete_response: dict = {"response": response_content}
+                        if request.include_references:
+                            complete_response["references"] = references
+                        yield f"{json.dumps(complete_response)}\n"
+                finally:
+                    if not rag_task.done():
+                        rag_task.cancel()
+                        with contextlib.suppress(BaseException):
+                            await rag_task
 
             return StreamingResponse(
                 stream_generator(),
