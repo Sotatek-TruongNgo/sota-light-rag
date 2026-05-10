@@ -66,6 +66,7 @@ from lightrag.constants import (
     DEFAULT_FILE_PATH_MORE_PLACEHOLDER,
     DEFAULT_MAX_FILE_PATHS,
     DEFAULT_ENTITY_NAME_MAX_LENGTH,
+    KEYWORD_EXTRACTION_MAX_TOKENS,
 )
 from lightrag.kg.shared_storage import get_storage_keyed_lock
 import time
@@ -3478,7 +3479,12 @@ async def extract_keywords_only(
         # Apply higher priority (5) to query relation LLM function
         use_model_func = partial(use_model_func, _priority=5)
 
-    result = await use_model_func(kw_prompt, keyword_extraction=True)
+    result = await use_model_func(
+        kw_prompt,
+        keyword_extraction=True,
+        max_tokens=KEYWORD_EXTRACTION_MAX_TOKENS,
+        temperature=0,
+    )
 
     # 5. Parse out JSON from the LLM response
     result = remove_think_tags(result)

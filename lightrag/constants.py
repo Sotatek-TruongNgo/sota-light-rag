@@ -6,6 +6,8 @@ different parts of the LightRAG system. Centralizing these values ensures
 consistency and makes maintenance easier.
 """
 
+import os
+
 # Default values for server settings
 DEFAULT_WOKERS = 2
 DEFAULT_MAX_GRAPH_NODES = 1000
@@ -21,6 +23,12 @@ DEFAULT_FORCE_LLM_SUMMARY_ON_MERGE = 8
 DEFAULT_SUMMARY_MAX_TOKENS = 1200
 # Recommended LLM summary output length in tokens
 DEFAULT_SUMMARY_LENGTH_RECOMMENDED = 600
+# Upper bound for the tokens the LLM may emit when extracting keywords from a
+# query. Keyword JSON rarely exceeds ~200 tokens; cap prevents providers from
+# running away and holds end-to-end query latency down.
+KEYWORD_EXTRACTION_MAX_TOKENS: int = int(
+    os.environ.get("KEYWORD_EXTRACTION_MAX_TOKENS", 256)
+)
 # Maximum token size sent to LLM for summary
 DEFAULT_SUMMARY_CONTEXT_SIZE = 12000
 # Maximum token size allowed for entity extraction input context
