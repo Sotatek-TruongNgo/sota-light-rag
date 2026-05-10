@@ -3188,6 +3188,11 @@ async def kg_query(
         hashing_kv: Cache storage
         system_prompt: System prompt
         chunks_vdb: Document chunks vector database
+        progress_callback: Optional async callable invoked with a phase name
+            ("extracting_keywords" | "retrieving" | "generating"). Exceptions
+            raised by the callback are swallowed and logged at debug level.
+            Note: "generating" only fires on the cache-miss path; when the
+            query hits the LLM response cache, no "generating" phase is emitted.
 
     Returns:
         QueryResult | None: Unified query result object containing:

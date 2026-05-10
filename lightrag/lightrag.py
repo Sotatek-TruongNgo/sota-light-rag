@@ -2898,6 +2898,9 @@ class LightRAG:
             query: Query text for retrieval and LLM generation.
             param: Query parameters controlling retrieval and LLM behavior.
             system_prompt: Optional custom system prompt for LLM generation.
+            progress_callback: Optional async callable invoked with a phase name
+                ("extracting_keywords" | "retrieving" | "generating"). Exceptions
+                raised by the callback are swallowed and logged at debug level.
 
         Returns:
             dict[str, Any]: Complete response with structured data and LLM response.
