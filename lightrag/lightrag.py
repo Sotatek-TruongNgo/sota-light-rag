@@ -2886,6 +2886,7 @@ class LightRAG:
         query: str,
         param: QueryParam = QueryParam(),
         system_prompt: str | None = None,
+        progress_callback: "Callable[[str], Awaitable[None]] | None" = None,
     ) -> dict[str, Any]:
         """
         Asynchronous complete query API: returns structured retrieval results with LLM generation.
@@ -2920,6 +2921,7 @@ class LightRAG:
                     hashing_kv=self.llm_response_cache,
                     system_prompt=system_prompt,
                     chunks_vdb=self.chunks_vdb,
+                    progress_callback=progress_callback,
                 )
             elif param.mode == "naive":
                 query_result = await naive_query(

@@ -5,7 +5,7 @@ from pathlib import Path
 import asyncio
 import json
 import json_repair
-from typing import Any, AsyncIterator, overload, Literal
+from typing import Any, AsyncIterator, Awaitable, Callable, overload, Literal
 from collections import Counter, defaultdict
 
 from lightrag.exceptions import (
@@ -3172,6 +3172,7 @@ async def kg_query(
     hashing_kv: BaseKVStorage | None = None,
     system_prompt: str | None = None,
     chunks_vdb: BaseVectorStorage = None,
+    progress_callback: "Callable[[str], Awaitable[None]] | None" = None,
 ) -> QueryResult | None:
     """
     Execute knowledge graph query and return unified QueryResult object.
@@ -3206,6 +3207,13 @@ async def kg_query(
     if not query:
         return QueryResult(content=PROMPTS["fail_response"])
 
+    async def _emit(phase: str) -> None:
+        if progress_callback is not None:
+            try:
+                await progress_callback(phase)
+            except Exception as cb_err:
+                logger.debug(f"progress_callback raised for phase={phase}: {cb_err}")
+
     if query_param.model_func:
         use_model_func = query_param.model_func
     else:
@@ -3213,6 +3221,7 @@ async def kg_query(
         # Apply higher priority (5) to query relation LLM function
         use_model_func = partial(use_model_func, _priority=5)
 
+    await _emit("extracting_keywords")
     hl_keywords, ll_keywords = await get_keywords_from_query(
         query, query_param, global_config, hashing_kv
     )
@@ -3236,6 +3245,7 @@ async def kg_query(
     hl_keywords_str = ", ".join(hl_keywords) if hl_keywords else ""
 
     # Build query context (unified interface)
+    await _emit("retrieving")
     context_result = await _build_query_context(
         query,
         ll_keywords_str,
@@ -3313,6 +3323,7 @@ async def kg_query(
         )
         response = cached_response
     else:
+        await _emit("generating")
         response = await use_model_func(
             user_query,
             system_prompt=sys_prompt,
