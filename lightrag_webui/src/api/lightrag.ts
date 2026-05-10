@@ -516,7 +516,8 @@ export const queryText = async (request: QueryRequest): Promise<QueryResponse> =
 export const queryTextStream = async (
   request: QueryRequest,
   onChunk: (chunk: string) => void,
-  onError?: (error: string) => void
+  onError?: (error: string) => void,
+  onStatus?: (status: string) => void
 ) => {
   const apiKey = useSettingsStore.getState().apiKey;
   const token = localStorage.getItem('LIGHTRAG-API-TOKEN');
@@ -587,7 +588,9 @@ export const queryTextStream = async (
                 if (line.trim()) {
                   try {
                     const parsed = JSON.parse(line);
-                    if (parsed.response) {
+                    if (parsed.status && onStatus) {
+                      onStatus(parsed.status);
+                    } else if (parsed.response) {
                       onChunk(parsed.response);
                     } else if (parsed.error) {
                       onError?.(parsed.error);
@@ -604,7 +607,9 @@ export const queryTextStream = async (
             if (buffer.trim()) {
               try {
                 const parsed = JSON.parse(buffer);
-                if (parsed.response) {
+                if (parsed.status && onStatus) {
+                  onStatus(parsed.status);
+                } else if (parsed.response) {
                   onChunk(parsed.response);
                 } else if (parsed.error) {
                   onError?.(parsed.error);
@@ -670,7 +675,9 @@ export const queryTextStream = async (
         if (line.trim()) {
           try {
             const parsed = JSON.parse(line);
-            if (parsed.response) {
+            if (parsed.status && onStatus) {
+              onStatus(parsed.status);
+            } else if (parsed.response) {
               onChunk(parsed.response);
             } else if (parsed.error && onError) {
               onError(parsed.error);
@@ -687,7 +694,9 @@ export const queryTextStream = async (
     if (buffer.trim()) {
       try {
         const parsed = JSON.parse(buffer);
-        if (parsed.response) {
+        if (parsed.status && onStatus) {
+          onStatus(parsed.status);
+        } else if (parsed.response) {
           onChunk(parsed.response);
         } else if (parsed.error && onError) {
           onError(parsed.error);

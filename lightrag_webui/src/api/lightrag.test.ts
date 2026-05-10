@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, test } from 'bun:test'
+import { afterEach, beforeAll, describe, expect, it, mock, test } from 'bun:test'
 
 type DocumentsRequest = {
   status_filter?: 'pending' | 'processing' | 'preprocessed' | 'processed' | 'failed' | null
@@ -238,5 +238,48 @@ describe('getDocumentsPaginated', () => {
       },
       status_counts: { all: 0 }
     })
+  })
+})
+
+function mockFetchWithNdjson(lines: string[]) {
+  const encoder = new TextEncoder()
+  const body = new ReadableStream({
+    start(controller) {
+      for (const line of lines) controller.enqueue(encoder.encode(line + '\n'))
+      controller.close()
+    },
+  })
+  // @ts-expect-error - partial Response mock is sufficient for the SUT
+  globalThis.fetch = mock(async () => ({
+    ok: true,
+    status: 200,
+    body,
+    headers: new Headers({ 'content-type': 'application/x-ndjson' }),
+  }))
+}
+
+describe('queryTextStream', () => {
+  it('invokes onStatus for status frames and onChunk for response frames in order', async () => {
+    mockFetchWithNdjson([
+      JSON.stringify({ status: 'extracting_keywords' }),
+      JSON.stringify({ status: 'retrieving' }),
+      JSON.stringify({ status: 'generating' }),
+      JSON.stringify({ references: [{ reference_id: '1', file_path: 'a.pdf' }] }),
+      JSON.stringify({ response: 'hello' }),
+      JSON.stringify({ response: ' world' }),
+    ])
+
+    const statuses: string[] = []
+    const chunks: string[] = []
+
+    await apiModule.queryTextStream(
+      { query: 'x', mode: 'global' } as never,
+      (c) => chunks.push(c),
+      undefined,
+      (s) => statuses.push(s),
+    )
+
+    expect(statuses).toEqual(['extracting_keywords', 'retrieving', 'generating'])
+    expect(chunks).toEqual(['hello', ' world'])
   })
 })
