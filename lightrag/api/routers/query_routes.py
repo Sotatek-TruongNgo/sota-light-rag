@@ -665,12 +665,57 @@ def create_query_routes(rag, api_key: Optional[str] = None, top_k: int = 60):
             param = request.to_query_params(stream_mode)
 
             from fastapi.responses import StreamingResponse
-
-            # Unified approach: always use aquery_llm for all cases
-            result = await rag.aquery_llm(request.query, param=param)
+            import asyncio
 
             async def stream_generator():
-                # Extract references and LLM response from unified result
+                # Bounded in-memory channel for status frames so we can interleave
+                # them with the (synchronous-from-the-caller-PoV) aquery_llm call.
+                status_queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=16)
+
+                async def progress_cb(phase: str) -> None:
+                    await status_queue.put(phase)
+
+                # Run the full RAG pipeline as a background task so we can yield
+                # status frames as they're produced without waiting for the LLM.
+                rag_task = asyncio.create_task(
+                    rag.aquery_llm(
+                        request.query, param=param, progress_callback=progress_cb
+                    )
+                )
+
+                # Drain status frames until the rag_task completes.
+                while not rag_task.done():
+                    get_status = asyncio.create_task(status_queue.get())
+                    done, _pending = await asyncio.wait(
+                        {get_status, rag_task},
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    if get_status in done:
+                        phase = get_status.result()
+                        yield f"{json.dumps({'status': phase})}\n"
+                    else:
+                        # rag_task finished first — cancel the pending status fetch.
+                        get_status.cancel()
+                        try:
+                            await get_status
+                        except (asyncio.CancelledError, Exception):
+                            pass
+
+                # Drain any status frames queued between the last wait and rag_task
+                # completion.
+                while not status_queue.empty():
+                    phase = status_queue.get_nowait()
+                    if phase is not None:
+                        yield f"{json.dumps({'status': phase})}\n"
+
+                # Propagate pipeline errors as NDJSON error frames.
+                try:
+                    result = rag_task.result()
+                except Exception as e:
+                    logger.error(f"aquery_llm failed: {e}", exc_info=True)
+                    yield f"{json.dumps({'error': str(e)})}\n"
+                    return
+
                 references = result.get("data", {}).get("references", [])
                 llm_response = result.get("llm_response", {})
 
@@ -678,51 +723,41 @@ def create_query_routes(rag, api_key: Optional[str] = None, top_k: int = 60):
                 if request.include_references and request.include_chunk_content:
                     data = result.get("data", {})
                     chunks = data.get("chunks", [])
-                    # Create a mapping from reference_id to chunk content
-                    ref_id_to_content = {}
+                    ref_id_to_content: dict[str, list[str]] = {}
                     for chunk in chunks:
                         ref_id = chunk.get("reference_id", "")
                         content = chunk.get("content", "")
                         if ref_id and content:
-                            # Collect chunk content
                             ref_id_to_content.setdefault(ref_id, []).append(content)
 
-                    # Add content to references
                     enriched_references = []
                     for ref in references:
                         ref_copy = ref.copy()
                         ref_id = ref.get("reference_id", "")
                         if ref_id in ref_id_to_content:
-                            # Keep content as a list of chunks (one file may have multiple chunks)
                             ref_copy["content"] = ref_id_to_content[ref_id]
                         enriched_references.append(ref_copy)
                     references = enriched_references
 
                 if llm_response.get("is_streaming"):
-                    # Streaming mode: send references first, then stream response chunks
                     if request.include_references:
                         yield f"{json.dumps({'references': references})}\n"
-
                     response_stream = llm_response.get("response_iterator")
                     if response_stream:
                         try:
                             async for chunk in response_stream:
-                                if chunk:  # Only send non-empty content
+                                if chunk:
                                     yield f"{json.dumps({'response': chunk})}\n"
                         except Exception as e:
-                            logger.error(f"Streaming error: {str(e)}")
+                            logger.error(f"Streaming error: {e}")
                             yield f"{json.dumps({'error': str(e)})}\n"
                 else:
-                    # Non-streaming mode: send complete response in one message
                     response_content = llm_response.get("content", "")
                     if not response_content:
                         response_content = "No relevant context found for the query."
-
-                    # Create complete response object
-                    complete_response = {"response": response_content}
+                    complete_response: dict = {"response": response_content}
                     if request.include_references:
                         complete_response["references"] = references
-
                     yield f"{json.dumps(complete_response)}\n"
 
             return StreamingResponse(
@@ -732,7 +767,7 @@ def create_query_routes(rag, api_key: Optional[str] = None, top_k: int = 60):
                     "Cache-Control": "no-cache",
                     "Connection": "keep-alive",
                     "Content-Type": "application/x-ndjson",
-                    "X-Accel-Buffering": "no",  # Ensure proper handling of streaming response when proxied by Nginx
+                    "X-Accel-Buffering": "no",
                 },
             )
         except Exception as e:
