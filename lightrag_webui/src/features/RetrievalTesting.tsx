@@ -371,9 +371,32 @@ export default function RetrievalTesting() {
         // Run query
         if (state.querySettings.stream) {
           let errorMessage = ''
-          await queryTextStream(queryParams, updateAssistantMessage, (error) => {
-            errorMessage += error
-          })
+          await queryTextStream(
+            queryParams,
+            updateAssistantMessage,
+            (error) => {
+              errorMessage += error
+            },
+            (status) => {
+              // Flip the assistant bubble from the blank loading spinner to a
+              // phase-specific placeholder as soon as the backend signals it
+              // has started the pipeline. Once real response chunks arrive,
+              // updateAssistantMessage overwrites displayContent via parseCOT.
+              const label =
+                status === 'extracting_keywords'
+                  ? t('retrievePanel.retrieval.phaseExtracting', 'Extracting keywords…')
+                  : status === 'retrieving'
+                    ? t('retrievePanel.retrieval.phaseRetrieving', 'Retrieving knowledge…')
+                    : status === 'generating'
+                      ? t('retrievePanel.retrieval.phaseGenerating', 'Thinking…')
+                      : null
+              if (label) {
+                assistantMessage.isThinking = true
+                assistantMessage.displayContent = label
+                setMessages((prev) => [...prev])
+              }
+            }
+          )
           if (errorMessage) {
             if (assistantMessage.content) {
               errorMessage = assistantMessage.content + '\n' + errorMessage
