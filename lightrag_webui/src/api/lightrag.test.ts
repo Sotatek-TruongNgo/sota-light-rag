@@ -1,4 +1,5 @@
-import { afterEach, beforeAll, describe, expect, it, mock, test } from 'bun:test'
+import { afterEach, beforeAll, describe, expect, mock, test } from 'bun:test'
+import type { QueryRequest } from './lightrag'
 
 type DocumentsRequest = {
   status_filter?: 'pending' | 'processing' | 'preprocessed' | 'processed' | 'failed' | null
@@ -259,7 +260,13 @@ function mockFetchWithNdjson(lines: string[]) {
 }
 
 describe('queryTextStream', () => {
-  it('invokes onStatus for status frames and onChunk for response frames in order', async () => {
+  const originalFetch = globalThis.fetch
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+  })
+
+  test('invokes onStatus for status frames and onChunk for response frames in order', async () => {
     mockFetchWithNdjson([
       JSON.stringify({ status: 'extracting_keywords' }),
       JSON.stringify({ status: 'retrieving' }),
@@ -273,7 +280,7 @@ describe('queryTextStream', () => {
     const chunks: string[] = []
 
     await apiModule.queryTextStream(
-      { query: 'x', mode: 'global' } as never,
+      { query: 'x', mode: 'global' } as unknown as QueryRequest,
       (c) => chunks.push(c),
       undefined,
       (s) => statuses.push(s),
