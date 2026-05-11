@@ -71,6 +71,9 @@ def parse_streaming_response(
         try:
             data = json.loads(line)
 
+            if "status" in data:
+                # Progress frame from /query/stream — ignore for reference/response validation.
+                continue
             if "references" in data:
                 references = data["references"]
             if "response" in data:
