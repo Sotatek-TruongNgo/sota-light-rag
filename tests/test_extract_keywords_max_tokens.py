@@ -3,7 +3,7 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock
 
 from lightrag import QueryParam
-from lightrag.constants import KEYWORD_EXTRACTION_MAX_TOKENS
+from lightrag.constants import DEFAULT_KEYWORD_EXTRACTION_MAX_TOKENS
 
 
 @pytest.mark.asyncio
@@ -39,6 +39,6 @@ async def test_extract_keywords_only_caps_max_tokens(monkeypatch):
 
     assert hl == ["a"]
     assert ll == ["b"]
-    assert captured_kwargs.get("max_tokens") == KEYWORD_EXTRACTION_MAX_TOKENS
+    assert captured_kwargs.get("max_tokens") == DEFAULT_KEYWORD_EXTRACTION_MAX_TOKENS
     assert captured_kwargs.get("keyword_extraction") is True
     assert captured_kwargs.get("temperature") == 0

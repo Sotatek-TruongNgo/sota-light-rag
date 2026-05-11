@@ -66,7 +66,7 @@ from lightrag.constants import (
     DEFAULT_FILE_PATH_MORE_PLACEHOLDER,
     DEFAULT_MAX_FILE_PATHS,
     DEFAULT_ENTITY_NAME_MAX_LENGTH,
-    KEYWORD_EXTRACTION_MAX_TOKENS,
+    DEFAULT_KEYWORD_EXTRACTION_MAX_TOKENS,
 )
 from lightrag.kg.shared_storage import get_storage_keyed_lock
 import time
@@ -3482,7 +3482,7 @@ async def extract_keywords_only(
     result = await use_model_func(
         kw_prompt,
         keyword_extraction=True,
-        max_tokens=KEYWORD_EXTRACTION_MAX_TOKENS,
+        max_tokens=DEFAULT_KEYWORD_EXTRACTION_MAX_TOKENS,
         temperature=0,
     )
 
