@@ -2901,6 +2901,8 @@ class LightRAG:
             progress_callback: Optional async callable invoked with a phase name
                 ("extracting_keywords" | "retrieving" | "generating"). Exceptions
                 raised by the callback are swallowed and logged at debug level.
+                Only fires for KG-based modes (local, global, hybrid, mix).
+                Ignored for naive and bypass modes.
 
         Returns:
             dict[str, Any]: Complete response with structured data and LLM response.
